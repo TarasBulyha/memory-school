@@ -38,7 +38,7 @@ code{font-size:13px;overflow-wrap:anywhere;background:#f0f0f3;padding:2px 6px;bo
 <div id="panel" hidden>
 <div class="card"><h2>Зміст школи</h2><p id="keyst" style="margin-bottom:8px"></p>
 <form id="f-key" class="row"><input id="spw" type="file" accept=".json,application/json" aria-label="Файл школи" style="flex:1;min-width:180px;margin-top:0"><button type="submit">Завантажити</button></form>
-<p class="small" style="margin:8px 0 0">Уроки лежать у базі, а не на сайті, і сервер віддає їх лише схваленим учасникам. Після кожного оновлення школи завантаж сюди новий файл школи.</p></div>
+<p class="small" style="margin:8px 0 0">Уроки лежать у базі, а не на сайті. Сервер віддає схваленому учаснику лише один поточний урок. Після кожного оновлення школи завантаж сюди новий файл школи.</p></div>
 <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Учасники</h2><button type="button" class="sec" id="b-reload">Оновити</button></div><div id="list"></div></div>
 </div>
 </section>
@@ -81,8 +81,14 @@ var LABEL={pending:['очікує','wait'],approved:['схвалено','ok'],re
 function fmt(ms){return ms?new Intl.DateTimeFormat('uk',{timeZone:'Europe/Kyiv',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(ms)):''}
 function setStatus(id,st){msg('Зачекай…');
   fbCall('/members/'+encodeURIComponent(id)+'?updateMask.fieldPaths=status&updateMask.fieldPaths=decidedAt',{method:'PATCH',body:JSON.stringify(toFields({status:st,decidedAt:Date.now()}))}).then(function(){msg('');loadList()}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})}
+function setLesson(id,n){msg('Зачекай…');
+  var f={cur:{integerValue:String(n)}}, mask=['cur'];
+  if(!PROGRESS[id]){f.start={integerValue:String(n)};f.mode={stringValue:'admin'};mask=mask.concat(['start','mode'])}
+  fbCall(':commit',{method:'POST',body:JSON.stringify({writes:[{update:{name:FBROOT+'/progress/'+id,fields:f},updateMask:{fieldPaths:mask}}]})}).then(function(){msg('');loadList()}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})}
+var PROGRESS={};
 function loadList(){
-  return fbCall('/members?pageSize=300').then(function(j){
+  return Promise.all([fbCall('/members?pageSize=300'),fbCall('/progress?pageSize=300')]).then(function(rs){
+    var j=rs[0]; PROGRESS={}; (rs[1].documents||[]).map(fromDoc).forEach(function(p){PROGRESS[p._id]=p});
     var ms=(j.documents||[]).map(fromDoc); var ord={pending:0,approved:1,rejected:2};
     ms.sort(function(a,b){return (ord[a.status]-ord[b.status])||((b.createdAt||0)-(a.createdAt||0))});
     var box=el('list'); box.textContent='';
@@ -91,20 +97,22 @@ function loadList(){
       var d=document.createElement('div');d.className='m';
       var n=document.createElement('div');n.className='nm';n.textContent=m.name||'(без імені)';
       var t=document.createElement('span');var lb=LABEL[m.status]||[m.status,''];t.className='tag '+lb[1];t.textContent=lb[0];n.appendChild(t);
-      var s=document.createElement('div');s.className='small';s.textContent='Заявка: '+fmt(m.createdAt)+(m._id===PROF.uid?' · це ти':'');
+      var pr=PROGRESS[m._id];
+      var s=document.createElement('div');s.className='small';s.textContent='Заявка: '+fmt(m.createdAt)+(m._id===PROF.uid?' · це ти':'')+' · '+(pr?('урок '+pr.cur+' (старт з '+pr.start+(pr.mode==='test'?', за тестом':pr.mode==='new'?', новачок':', призначено')+')'):'урок ще не видано');
       var r=document.createElement('div');r.className='row';r.style.marginTop='8px';
       [['approved','Схвалити',''],['rejected',m.status==='approved'?'Відкликати доступ':'Відхилити','sec']].forEach(function(a){if(a[0]===m.status)return;var b=document.createElement('button');b.type='button';b.className=a[2];b.textContent=a[1];b.addEventListener('click',function(){setStatus(m._id,a[0])});r.appendChild(b)});
+      var inp=document.createElement('input');inp.type='number';inp.min='1';inp.max='60';inp.placeholder='урок';inp.setAttribute('aria-label','Номер уроку для '+(m.name||''));inp.style.cssText='width:84px;margin-top:0;padding:8px 10px';
+      var sb=document.createElement('button');sb.type='button';sb.className='sec';sb.textContent='Призначити урок';sb.addEventListener('click',function(){var v=parseInt(inp.value,10);if(!(v>=1&&v<=60))return msg('Номер уроку від 1 до 60.');setLesson(m._id,v)});
+      r.appendChild(inp);r.appendChild(sb);
       d.appendChild(n);d.appendChild(s);d.appendChild(r);box.appendChild(d)})})}
-var VARS=[['main','Основна версія'],['from1','Версія з уроку 1']];
-function loadContent(){return Promise.all(VARS.map(function(v){return getDoc('/content/'+v[0])})).then(function(ms){
-  el('keyst').textContent=VARS.map(function(v,i){return v[1]+': '+(ms[i]&&ms[i].ver?('завантажено '+fmt(ms[i].at)+', версія '+ms[i].ver):'ще не завантажено')}).join(' · ')})}
+function loadContent(){return getDoc('/content/base').then(function(m){
+  el('keyst').textContent=m&&m.ver?('Завантажено '+fmt(m.at)+', версія '+m.ver+', уроків: '+(m.lessons||0)+'.'):'Школу ще не завантажено.'})}
 function put(path,obj){return fbCall(path,{method:'PATCH',body:JSON.stringify(toFields(obj))})}
-function upload(bundle){
-  var CH=150000, jobs=[];
-  VARS.forEach(function(v){var c=bundle[v[0]]; if(!c||!c.html||!c.ver) return; var n=Math.ceil(c.html.length/CH);
-    for(var i=0;i<n;i++)(function(i){jobs.push(function(){return put('/content/'+v[0]+'_'+c.ver+'_'+i,{d:c.html.slice(i*CH,(i+1)*CH)})})})(i);
-    jobs.push(function(){return put('/content/'+v[0],{ver:c.ver,n:n,at:Date.now()})})});   /* the pointer is written last, so readers never see a half-uploaded version */
-  if(!jobs.length) return Promise.reject(new Error('у файлі немає школи'));
+function upload(b){
+  var CH=150000, jobs=[], n=Math.ceil(b.base.length/CH), ks=Object.keys(b.lessons);
+  ks.forEach(function(k){jobs.push(function(){return put('/lessons/'+k,{ver:b.ver,d:JSON.stringify(b.lessons[k])})})});
+  for(var i=0;i<n;i++)(function(i){jobs.push(function(){return put('/content/base_'+b.ver+'_'+i,{d:b.base.slice(i*CH,(i+1)*CH)})})})(i);
+  jobs.push(function(){return put('/content/base',{ver:b.ver,n:n,lessons:ks.length,at:Date.now()})});   /* the pointer is written last */
   var done=0; return jobs.reduce(function(p,j){return p.then(function(){msg('Завантажую: '+(++done)+' з '+jobs.length);return j()})},Promise.resolve())}
 function start(){
   msg(''); if(!PROF){el('a-auth').hidden=false;el('a-main').hidden=true;return}
@@ -120,7 +128,7 @@ el('f-auth').addEventListener('submit',function(ev){ev.preventDefault();var n=el
 el('b-out').addEventListener('click',function(){PROF=null;profSave();start()});
 el('b-reload').addEventListener('click',function(){msg('');loadList().catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
 el('f-key').addEventListener('submit',function(ev){ev.preventDefault();var f=el('spw').files[0];if(!f)return msg('Обери файл школи.');
-  f.text().then(function(t){var b=null;try{b=JSON.parse(t)}catch(e){} if(!b||b.kind!=='memory-school-content') throw new Error('це не файл школи'); return upload(b)})
+  f.text().then(function(t){var b=null;try{b=JSON.parse(t)}catch(e){} if(!b||b.kind!=='memory-school-content'||b.v!==2||!b.base||!b.lessons||Object.keys(b.lessons).length!==60) throw new Error('це не файл школи потрібного формату'); return upload(b)})
    .then(function(){el('spw').value='';msg('Школу завантажено.');return loadContent()}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
 start();
 </script>

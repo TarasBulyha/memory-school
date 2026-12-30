@@ -69,18 +69,22 @@ function whoAmI(){
       if(m)return {admin:!!ad,member:m};
       var doc={name:(PROF.name||PROF.email||'').slice(0,40),status:'pending',createdAt:Date.now()};
       return fbCall('/members?documentId='+encodeURIComponent(PROF.uid),{method:'POST',body:JSON.stringify(toFields(doc))}).then(function(){return {admin:!!ad,member:doc}})})})}
-/* local copy of the school for offline use (IndexedDB): {ver, html, at} per variant */
+/* On the device (IndexedDB): 'base' {ver,html}, 'lesson' {n,d} - ONE current lesson, 'meta' {uid,start,cur} */
 function cdb(){return new Promise(function(res,rej){var r=indexedDB.open('memory-school-content',1);r.onupgradeneeded=function(){r.result.createObjectStore('kv')};r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}})}
 function cdbDo(mode,fn){return cdb().then(function(db){return new Promise(function(res,rej){var tx=db.transaction('kv',mode),rq=fn(tx.objectStore('kv'));tx.oncomplete=function(){db.close();res(rq&&rq.result)};tx.onerror=tx.onabort=function(){db.close();rej(tx.error)}})})}
 function cdbGet(k){return cdbDo('readonly',function(s){return s.get(k)}).catch(function(){return null})}
 function cdbPut(k,v){return cdbDo('readwrite',function(s){return s.put(v,k)}).catch(function(){})}
 function cdbClear(){return cdbDo('readwrite',function(s){return s.clear()}).catch(function(){})}
-/* download the school from the server; the database rules refuse this to anyone who is not approved */
-function fetchContent(variant,call){
-  return call('/content/'+variant).then(function(m){var f=(m&&m.fields)||{};var n=+(f.n&&f.n.integerValue||0),ver=f.ver&&f.ver.stringValue;if(!n||!ver)return null;
-    var ps=[];for(var i=0;i<n;i++)ps.push(call('/content/'+variant+'_'+ver+'_'+i).then(function(d){return d.fields.d.stringValue}));
-    return Promise.all(ps).then(function(parts){return {ver:ver,html:parts.join(''),at:Date.now()}})})}
-var VARIANT='main',TTL=24*3600000;
+function fetchBase(call){
+  return call('/content/base').then(function(m){var f=(m&&m.fields)||{};var n=+(f.n&&f.n.integerValue||0),ver=f.ver&&f.ver.stringValue;if(!n||!ver)return null;
+    var ps=[];for(var i=0;i<n;i++)ps.push(call('/content/base_'+ver+'_'+i).then(function(d){return d.fields.d.stringValue}));
+    return Promise.all(ps).then(function(parts){return {ver:ver,html:parts.join('')}})})}
+/* the page that is shown = base + the one lesson held on the device; all other lessons are titles only */
+function assemble(base,lesson,meta){
+  var re=/(<script id="book-data" type="application\/json">)([\s\S]*?)(<\/script>)/,m=re.exec(base.html),A=JSON.parse(m[2]);
+  if(lesson&&lesson.d){['uk','en'].forEach(function(l){var arr=A[l].lessons;for(var i=0;i<arr.length;i++){if(arr[i].n===lesson.n&&lesson.d[l])arr[i]=lesson.d[l]}})}
+  var ms='<script>window.__MS='+JSON.stringify({uid:meta.uid,start:meta.start||0,cur:lesson&&lesson.d?lesson.n:0,ver:base.ver})+'<\/script>';
+  return base.html.slice(0,m.index)+ms+m[1]+JSON.stringify(A).replace(/</g,'\\u003c')+m[3]+base.html.slice(m.index+m[0].length)}
 function show(html){if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){show(html)});return}document.open();document.write(html);document.close()}
 function el(id){return document.getElementById(id)}
 function view(name,msg){['auth','wait'].forEach(function(v){el('v-'+v).hidden=(v!==name)});el('gate').hidden=false;el('msg').textContent=msg||'';var bs=document.querySelectorAll('button');for(var i=0;i<bs.length;i++)bs[i].disabled=false}
@@ -91,17 +95,20 @@ function check(){
   busy();
   whoAmI().then(function(w){
     var ok=w.admin||(w.member&&w.member.status==='approved');
-    if(!ok){ return cdbClear().then(function(){
+    if(!ok){
       if(w.member.status==='rejected') return waitView('Відхилено · Declined','Адміністратор відхилив заявку або відкликав доступ для цього профілю. · The administrator has declined the request or withdrawn access for this profile.');
-      return waitView('Очікує схвалення · Waiting for approval','Заявку надіслано. Адміністратор має схвалити твій профіль. Після цього натисни «Перевірити ще раз». · Your request has been sent. The administrator has to approve your profile. Then press “Check again”.')})}
+      return waitView('Очікує схвалення · Waiting for approval','Заявку надіслано. Адміністратор має схвалити твій профіль. Після цього натисни «Перевірити ще раз». · Your request has been sent. The administrator has to approve your profile. Then press “Check again”.')}
     busy('Завантажую школу… · Loading the school…');
-    return fetchContent(VARIANT,raw).then(function(c){
-      if(!c) return waitView('Майже готово · Almost there',w.admin?'Ти адміністратор, але школу ще не завантажено в базу. Відкрий адмінку й завантаж файл школи. · You are the administrator, but the school has not been uploaded yet.':'Профіль схвалено, але адміністратор ще не завантажив школу. Спробуй трохи пізніше. · Approved, but the administrator has not uploaded the school yet.');
-      c.uid=PROF.uid; c.seen=Date.now(); return cdbPut(VARIANT,c).then(function(){show(c.html)})})
+    return fetchBase(raw).then(function(base){
+      if(!base) return waitView('Майже готово · Almost there',w.admin?'Ти адміністратор, але школу ще не завантажено в базу. Відкрий адмінку й завантаж файл школи. · You are the administrator, but the school has not been uploaded yet.':'Профіль схвалено, але адміністратор ще не завантажив школу. Спробуй трохи пізніше. · Approved, but the administrator has not uploaded the school yet.');
+      return raw('/progress/'+PROF.uid).then(function(p){
+        var f=(p&&p.fields)||{},cur=+(f.cur&&f.cur.integerValue||0),start=+(f.start&&f.start.integerValue||0),meta={uid:PROF.uid,start:start,cur:cur};
+        var get=cur?fbCall('/lessons/'+cur).then(function(d){return {n:cur,d:JSON.parse(d.fields.d.stringValue)}}):Promise.resolve(null);
+        return get.then(function(lesson){return cdbClear().then(function(){return cdbPut('base',base)}).then(function(){return lesson?cdbPut('lesson',lesson):null}).then(function(){return cdbPut('meta',meta)}).then(function(){show(assemble(base,lesson,meta))})})})})
   }).catch(function(e){
     if(e.status===403) return waitView('База ще закрита · Database is closed','Профіль створено, але адміністратор ще не відкрив базу учасників. Спробуй пізніше. · The profile exists, but the member database is not open yet.');
     if(e.status===400&&/TOKEN|USER_/.test(e.message)){PROF=null;profSave();return cdbClear().then(function(){view('auth','Сесія закінчилась. Увійди ще раз. · Session ended. Sign in again.')})}
-    if(!e.status) return waitView('Потрібен інтернет · Internet needed','Школа працює без мережі до 24 годин після останньої перевірки доступу. Підключись до інтернету й натисни «Перевірити ще раз». · The school works offline for up to 24 hours after the last access check. Connect to the internet and press “Check again”.');
+    if(!e.status) return waitView('Потрібен інтернет · Internet needed','Перший вхід на цьому пристрої потребує інтернету. Далі урок, перевірка й тренажер працюють без мережі. · The first sign-in on this device needs the internet. After that the lesson, checks and trainer work offline.');
     waitView('Помилка · Error',String(e.message||'').slice(0,100))})}
 function sign(mode){var n=el('nick').value,p=el('pass').value;
   if(!nameOk(n)) return view('auth','Ім’я або нікнейм: від 2 до 24 символів · Name or nickname: 2 to 24 characters');
@@ -112,13 +119,12 @@ el('f-auth').addEventListener('submit',function(ev){ev.preventDefault();sign('si
 el('b-up').addEventListener('click',function(){sign('signup')});
 el('b-check').addEventListener('click',check);
 el('b-out').addEventListener('click',function(){PROF=null;profSave();cdbClear().then(function(){view('auth','')})});
-/* a saved copy opens only with a signed-in profile and within 24 hours of the last successful access check;
-   a device clock that went backwards also forces a new check;
-   the school itself re-checks access every time it is online and erases the copy when access is withdrawn */
+/* Offline first: what is already on this device (the base and one lesson) opens without the network.
+   The school itself talks to the server when it is online: approval, results, the next lesson. */
 if(!PROF){cdbClear().then(function(){view('auth','')})}
-else{cdbGet(VARIANT).then(function(c){
-  var now=Date.now();
-  if(c&&c.html&&c.uid===PROF.uid&&c.at&&(now-c.at<TTL)&&(c.at<=now+60000)&&!(c.seen&&now<c.seen-300000)){c.seen=Math.max(c.seen||0,now);cdbPut(VARIANT,c).then(function(){show(c.html)})} else check()})}
+else{Promise.all([cdbGet('base'),cdbGet('lesson'),cdbGet('meta')]).then(function(r){
+  if(r[0]&&r[0].html&&r[2]&&r[2].uid===PROF.uid){try{show(assemble(r[0],r[1],r[2]));return}catch(e){}}
+  check()})}
 })();
 </script>
 </body>
