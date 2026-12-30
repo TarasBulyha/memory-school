@@ -10,7 +10,7 @@ main{width:100%;max-width:360px;padding:24px;box-sizing:border-box;text-align:ce
 h1{font-size:22px;margin:14px 0 6px}h2{font-size:19px;margin:0 0 8px}p{color:#666;margin:0 0 16px;font-size:15px;line-height:1.4}
 input{width:100%;box-sizing:border-box;font:inherit;padding:13px 14px;border:1px solid #d2d2d7;border-radius:12px;background:#fff;color:#111;margin-top:10px}
 button{width:100%;margin-top:10px;font:inherit;font-weight:600;padding:13px;border:0;border-radius:12px;background:#111;color:#fff;cursor:pointer}
-button.sec{background:#fff;color:#111;border:1px solid #d2d2d7}button.link{background:none;color:#666;font-weight:400;font-size:14px;padding:8px}
+button.sec{background:#fff;color:#111;border:1px solid #d2d2d7}
 button:disabled{opacity:.5}#msg{min-height:22px;margin-top:12px;color:#b00020;font-size:15px}
 body{align-items:flex-start}main{max-width:560px}
 .card{background:#fff;border:1px solid #e3e3e8;border-radius:16px;padding:16px;margin-top:14px;text-align:left}
@@ -36,9 +36,9 @@ code{font-size:13px;overflow-wrap:anywhere;background:#f0f0f3;padding:2px 6px;bo
 <div class="card"><div class="row" style="justify-content:space-between"><div><div class="nm" id="me"></div><div class="small">UID: <code id="uid"></code></div></div><button type="button" class="sec" id="b-out">Вийти</button></div>
 <p id="role" style="margin:12px 0 0"></p></div>
 <div id="panel" hidden>
-<div class="card"><h2>Ключ доступу</h2><p id="keyst" style="margin-bottom:8px"></p>
-<form id="f-key" class="row"><input id="spw" type="password" autocomplete="off" placeholder="Пароль школи" aria-label="Пароль школи" style="flex:1;min-width:180px;margin-top:0"><button type="submit">Видати ключ</button></form>
-<p class="small" style="margin:8px 0 0">Ключ відкриває сторінки школи схваленим учасникам. Пароль школи нікуди не надсилається: з нього на цьому пристрої обчислюється ключ, і в базу йде лише ключ.</p></div>
+<div class="card"><h2>Зміст школи</h2><p id="keyst" style="margin-bottom:8px"></p>
+<form id="f-key" class="row"><input id="spw" type="file" accept=".json,application/json" aria-label="Файл школи" style="flex:1;min-width:180px;margin-top:0"><button type="submit">Завантажити</button></form>
+<p class="small" style="margin:8px 0 0">Уроки лежать у базі, а не на сайті, і сервер віддає їх лише схваленим учасникам. Після кожного оновлення школи завантаж сюди новий файл школи.</p></div>
 <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Учасники</h2><button type="button" class="sec" id="b-reload">Оновити</button></div><div id="list"></div></div>
 </div>
 </section>
@@ -75,20 +75,15 @@ function whoAmI(){
       if(m)return {admin:!!ad,member:m};
       var doc={name:(PROF.name||PROF.email||'').slice(0,40),status:'pending',createdAt:Date.now()};
       return fbCall('/members?documentId='+encodeURIComponent(PROF.uid),{method:'POST',body:JSON.stringify(toFields(doc))}).then(function(){return {admin:!!ad,member:doc}})})})}
-var SALT='SnEmiLlh949LOZ50APmgEQ==',ITER=600000,CIV='YWlWjXQr6vDzGi4b',CHECK='lsdfr554/m66LBeChUILrAzcC4UY3201ZS0PjmC87b1QRZYkm1bl';
-function b2a(s){var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
-function a2b(a){var s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s)}
 function el(id){return document.getElementById(id)}
 function msg(t){el('msg').textContent=t||''}
-function derive(pw){return crypto.subtle.importKey('raw',new TextEncoder().encode(pw),{name:'PBKDF2'},false,['deriveBits']).then(function(k){return crypto.subtle.deriveBits({name:'PBKDF2',salt:b2a(SALT),iterations:ITER,hash:'SHA-256'},k,256)}).then(function(bits){return new Uint8Array(bits)})}
-function keyWorks(raw){return crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['decrypt']).then(function(k){return crypto.subtle.decrypt({name:'AES-GCM',iv:b2a(CIV)},k,b2a(CHECK))}).then(function(){return true},function(){return false})}
-var LABEL={pending:['очікує','wait'],approved:['схвалено','ok'],blocked:['заблоковано','no']};
+var LABEL={pending:['очікує','wait'],approved:['схвалено','ok'],rejected:['відхилено','no']};
 function fmt(ms){return ms?new Intl.DateTimeFormat('uk',{timeZone:'Europe/Kyiv',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(ms)):''}
 function setStatus(id,st){msg('Зачекай…');
   fbCall('/members/'+encodeURIComponent(id)+'?updateMask.fieldPaths=status&updateMask.fieldPaths=decidedAt',{method:'PATCH',body:JSON.stringify(toFields({status:st,decidedAt:Date.now()}))}).then(function(){msg('');loadList()}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})}
 function loadList(){
   return fbCall('/members?pageSize=300').then(function(j){
-    var ms=(j.documents||[]).map(fromDoc); var ord={pending:0,approved:1,blocked:2};
+    var ms=(j.documents||[]).map(fromDoc); var ord={pending:0,approved:1,rejected:2};
     ms.sort(function(a,b){return (ord[a.status]-ord[b.status])||((b.createdAt||0)-(a.createdAt||0))});
     var box=el('list'); box.textContent='';
     if(!ms.length){var p=document.createElement('p');p.className='small';p.textContent='Поки що ніхто не зареєструвався.';box.appendChild(p)}
@@ -98,17 +93,25 @@ function loadList(){
       var t=document.createElement('span');var lb=LABEL[m.status]||[m.status,''];t.className='tag '+lb[1];t.textContent=lb[0];n.appendChild(t);
       var s=document.createElement('div');s.className='small';s.textContent='Заявка: '+fmt(m.createdAt)+(m._id===PROF.uid?' · це ти':'');
       var r=document.createElement('div');r.className='row';r.style.marginTop='8px';
-      [['approved','Схвалити',''],['blocked','Заблокувати','sec'],['pending','В очікування','sec']].forEach(function(a){if(a[0]===m.status)return;var b=document.createElement('button');b.type='button';b.className=a[2];b.textContent=a[1];b.addEventListener('click',function(){setStatus(m._id,a[0])});r.appendChild(b)});
+      [['approved','Схвалити',''],['rejected',m.status==='approved'?'Відкликати доступ':'Відхилити','sec']].forEach(function(a){if(a[0]===m.status)return;var b=document.createElement('button');b.type='button';b.className=a[2];b.textContent=a[1];b.addEventListener('click',function(){setStatus(m._id,a[0])});r.appendChild(b)});
       d.appendChild(n);d.appendChild(s);d.appendChild(r);box.appendChild(d)})})}
-function loadKey(){return getDoc('/config/access').then(function(c){
-  if(!c||!c.key){el('keyst').textContent='Ключ ще не видано. Схвалені учасники не зможуть відкрити школу, доки ти його не видаси.';return}
-  return keyWorks(b2a(c.key)).then(function(ok){el('keyst').textContent=ok?'Ключ видано, він підходить до поточної версії школи.':'У базі лежить ключ, який не підходить до поточної версії. Видай його знову.'})})}
+var VARS=[['main','Основна версія'],['from1','Версія з уроку 1']];
+function loadContent(){return Promise.all(VARS.map(function(v){return getDoc('/content/'+v[0])})).then(function(ms){
+  el('keyst').textContent=VARS.map(function(v,i){return v[1]+': '+(ms[i]&&ms[i].ver?('завантажено '+fmt(ms[i].at)+', версія '+ms[i].ver):'ще не завантажено')}).join(' · ')})}
+function put(path,obj){return fbCall(path,{method:'PATCH',body:JSON.stringify(toFields(obj))})}
+function upload(bundle){
+  var CH=150000, jobs=[];
+  VARS.forEach(function(v){var c=bundle[v[0]]; if(!c||!c.html||!c.ver) return; var n=Math.ceil(c.html.length/CH);
+    for(var i=0;i<n;i++)(function(i){jobs.push(function(){return put('/content/'+v[0]+'_'+c.ver+'_'+i,{d:c.html.slice(i*CH,(i+1)*CH)})})})(i);
+    jobs.push(function(){return put('/content/'+v[0],{ver:c.ver,n:n,at:Date.now()})})});   /* the pointer is written last, so readers never see a half-uploaded version */
+  if(!jobs.length) return Promise.reject(new Error('у файлі немає школи'));
+  var done=0; return jobs.reduce(function(p,j){return p.then(function(){msg('Завантажую: '+(++done)+' з '+jobs.length);return j()})},Promise.resolve())}
 function start(){
   msg(''); if(!PROF){el('a-auth').hidden=false;el('a-main').hidden=true;return}
   el('a-auth').hidden=true;el('a-main').hidden=false;el('panel').hidden=true;el('me').textContent=PROF.name||PROF.email;el('uid').textContent=PROF.uid;el('role').textContent='Перевіряю права…';
   getDoc('/admins/'+PROF.uid).then(function(a){
     if(!a){el('role').textContent='Цей профіль не є адміністратором. Права видаються лише вручну в консолі Firebase: колекція admins, документ із назвою, що дорівнює UID вище.';return}
-    el('role').textContent='Ти адміністратор.';el('panel').hidden=false;return Promise.all([loadKey(),loadList()])
+    el('role').textContent='Ти адміністратор.';el('panel').hidden=false;return Promise.all([loadContent(),loadList()])
   }).catch(function(e){
     if(e.status===403){el('role').textContent='База ще закрита правилами доступу або цей профіль не є адміністратором.';return}
     if(e.status===400&&/TOKEN|USER_/.test(e.message)){PROF=null;profSave();return start()}
@@ -116,9 +119,9 @@ function start(){
 el('f-auth').addEventListener('submit',function(ev){ev.preventDefault();var n=el('nick').value,p=el('pass').value;if(!nameOk(n)||!p)return msg('Введи ім’я та пароль.');msg('Зачекай…');fbAuth('signin',n,p).then(start).catch(function(e){msg(authErr(e))})});
 el('b-out').addEventListener('click',function(){PROF=null;profSave();start()});
 el('b-reload').addEventListener('click',function(){msg('');loadList().catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
-el('f-key').addEventListener('submit',function(ev){ev.preventDefault();var pw=el('spw').value.trim();if(!pw)return;msg('Зачекай…');
-  derive(pw).then(function(raw){return keyWorks(raw).then(function(ok){if(!ok){msg('Пароль школи неправильний. Ключ не видано.');return}
-    return fbCall('/config/access',{method:'PATCH',body:JSON.stringify(toFields({key:a2b(raw),at:Date.now()}))}).then(function(){el('spw').value='';msg('');return loadKey()})})}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
+el('f-key').addEventListener('submit',function(ev){ev.preventDefault();var f=el('spw').files[0];if(!f)return msg('Обери файл школи.');
+  f.text().then(function(t){var b=null;try{b=JSON.parse(t)}catch(e){} if(!b||b.kind!=='memory-school-content') throw new Error('це не файл школи'); return upload(b)})
+   .then(function(){el('spw').value='';msg('Школу завантажено.');return loadContent()}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
 start();
 </script>
 </body>
