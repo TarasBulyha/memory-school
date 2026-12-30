@@ -126,7 +126,13 @@ el('b-out').addEventListener('click',function(){PROF=null;profSave();cdbClear().
    The school itself talks to the server when it is online: approval, results, the next lesson. */
 if(!PROF){cdbClear().then(function(){view('auth','')})}
 else{Promise.all([cdbGet('base'),cdbGet('lesson'),cdbGet('meta')]).then(function(r){
-  if(r[0]&&r[0].html&&r[2]&&r[2].uid===PROF.uid){try{show(assemble(r[0],r[1],r[2]));return}catch(e){}}
+  if(r[0]&&r[0].html&&r[2]&&r[2].uid===PROF.uid){
+    var open=function(){try{show(assemble(r[0],r[1],r[2]))}catch(e){check()}};
+    if(navigator.onLine===false) return open();
+    /* online: a quick look at the school version on the server; a newer one is downloaded before the school opens. No answer in 3 s = open the local copy. */
+    var done=false,t=setTimeout(function(){if(!done){done=true;open()}},3000);
+    raw('/content/base').then(function(m){if(done)return;done=true;clearTimeout(t);var v=m&&m.fields&&m.fields.ver&&m.fields.ver.stringValue;if(v&&v!==r[0].ver)check();else open()}).catch(function(){if(!done){done=true;clearTimeout(t);open()}});
+    return}
   check()})}
 })();
 </script>
