@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Memory School · Адмінка</title>
+<meta name="robots" content="noindex,nofollow">
+<style>html,body{min-height:100%;margin:0}body{background:#f5f5f7;color:#111;font:17px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center}
+main{width:100%;max-width:360px;padding:24px;box-sizing:border-box;text-align:center}
+h1{font-size:22px;margin:14px 0 6px}h2{font-size:19px;margin:0 0 8px}p{color:#666;margin:0 0 16px;font-size:15px;line-height:1.4}
+input{width:100%;box-sizing:border-box;font:inherit;padding:13px 14px;border:1px solid #d2d2d7;border-radius:12px;background:#fff;color:#111;margin-top:10px}
+button{width:100%;margin-top:10px;font:inherit;font-weight:600;padding:13px;border:0;border-radius:12px;background:#111;color:#fff;cursor:pointer}
+button.sec{background:#fff;color:#111;border:1px solid #d2d2d7}button.link{background:none;color:#666;font-weight:400;font-size:14px;padding:8px}
+button:disabled{opacity:.5}#msg{min-height:22px;margin-top:12px;color:#b00020;font-size:15px}
+body{align-items:flex-start}main{max-width:560px}
+.card{background:#fff;border:1px solid #e3e3e8;border-radius:16px;padding:16px;margin-top:14px;text-align:left}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row button{width:auto;margin-top:0;padding:9px 14px;font-size:15px}
+.m{padding:12px 0;border-top:1px solid #eee}.m:first-of-type{border-top:0}.nm{font-weight:600;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12px;padding:3px 9px;border-radius:99px;background:#eee;color:#444;margin-left:6px}
+.tag.ok{background:#e3f3ea;color:#1a7f4b}.tag.no{background:#fde8e8;color:#b00020}.tag.wait{background:#fff3d6;color:#8a5a00}
+code{font-size:13px;overflow-wrap:anywhere;background:#f0f0f3;padding:2px 6px;border-radius:6px}
+.small{font-size:13px;color:#666}
+</style>
+</head>
+<body>
+<main>
+<svg viewBox="0 0 28 28" width="56" height="56" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#111"/><path d="M8 20V9l6 7 6-7v11" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="9" r="2.1" fill="#fff"/><circle cx="14" cy="16" r="2.1" fill="#fff"/><circle cx="20" cy="9" r="2.1" fill="#fff"/></svg>
+<h1>Memory School · Адмінка</h1>
+<section id="a-auth" hidden>
+<p>Вхід адміністратора.</p>
+<form id="f-auth"><input id="nick" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="Ім’я або нікнейм" aria-label="Ім’я або нікнейм">
+<input id="pass" type="password" autocomplete="current-password" placeholder="Пароль" aria-label="Пароль">
+<button type="submit">Увійти</button></form>
+</section>
+<section id="a-main" hidden>
+<div class="card"><div class="row" style="justify-content:space-between"><div><div class="nm" id="me"></div><div class="small">UID: <code id="uid"></code></div></div><button type="button" class="sec" id="b-out">Вийти</button></div>
+<p id="role" style="margin:12px 0 0"></p></div>
+<div id="panel" hidden>
+<div class="card"><h2>Ключ доступу</h2><p id="keyst" style="margin-bottom:8px"></p>
+<form id="f-key" class="row"><input id="spw" type="password" autocomplete="off" placeholder="Пароль школи" aria-label="Пароль школи" style="flex:1;min-width:180px;margin-top:0"><button type="submit">Видати ключ</button></form>
+<p class="small" style="margin:8px 0 0">Ключ відкриває сторінки школи схваленим учасникам. Пароль школи нікуди не надсилається: з нього на цьому пристрої обчислюється ключ, і в базу йде лише ключ.</p></div>
+<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Учасники</h2><button type="button" class="sec" id="b-reload">Оновити</button></div><div id="list"></div></div>
+</div>
+</section>
+<div id="msg" role="alert"></div>
+</main>
+<script>
+var FB={"apiKey": "AIzaSyBOqA18GUd6pplPCHnD0q6N-yw3nadTvXw", "projectId": "memory-school-faa91"}, PLS='memory-school-profile';
+var PROF=null; try{PROF=JSON.parse(localStorage.getItem(PLS))}catch(e){} if(!PROF||!PROF.uid||!PROF.refresh)PROF=null;
+function profSave(){try{if(PROF)localStorage.setItem(PLS,JSON.stringify(PROF));else localStorage.removeItem(PLS)}catch(e){}}
+function normName(s){return String(s||'').normalize('NFKC').trim().replace(/\s+/g,' ')}
+function nameBytes(s){return new TextEncoder().encode(normName(s).toLowerCase())}
+function nameOk(s){var n=normName(s);return n.indexOf('@')>0||(n.length>=2&&n.length<=24&&nameBytes(n).length<=31)}
+function nameToEmail(s){var n=normName(s);if(n.indexOf('@')>0)return n.toLowerCase();var b=nameBytes(n),h='';for(var i=0;i<b.length;i++)h+=('0'+b[i].toString(16)).slice(-2);return 'u'+h+'@'+FB.projectId+'.firebaseapp.com'}
+function fbJson(url,opt){return fetch(url,opt).then(function(r){return r.json().catch(function(){return null}).then(function(j){if(!r.ok){var er=new Error((j&&j.error&&(j.error.message||j.error.status))||('HTTP '+r.status));er.status=r.status;throw er}return j||{}})})}
+function fbAuth(mode,name,pw){return fbJson('https://identitytoolkit.googleapis.com/v1/accounts:'+(mode==='signup'?'signUp':'signInWithPassword')+'?key='+encodeURIComponent(FB.apiKey),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:nameToEmail(name),password:pw,returnSecureToken:true})}).then(function(j){PROF={email:j.email,name:normName(name),uid:j.localId,refresh:j.refreshToken,token:j.idToken,exp:Date.now()+(+j.expiresIn||3600)*1000-60000,last:0};profSave()})}
+function fbToken(){if(PROF.token&&Date.now()<PROF.exp)return Promise.resolve(PROF.token);return fbJson('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(FB.apiKey),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(PROF.refresh)}).then(function(j){PROF.token=j.id_token;PROF.refresh=j.refresh_token||PROF.refresh;PROF.exp=Date.now()+(+j.expires_in||3600)*1000-60000;profSave();return PROF.token})}
+var FBROOT='projects/'+FB.projectId+'/databases/(default)/documents';
+function fbCall(path,opt){return fbToken().then(function(t){opt=opt||{};opt.headers={'Authorization':'Bearer '+t,'Content-Type':'application/json'};return fbJson('https://firestore.googleapis.com/v1/'+FBROOT+path,opt)})}
+function toFields(o){var f={};Object.keys(o).forEach(function(k){f[k]=(typeof o[k]==='number')?{integerValue:String(o[k])}:{stringValue:String(o[k])}});return {fields:f}}
+function fromDoc(d){var o={},f=(d&&d.fields)||{};Object.keys(f).forEach(function(k){o[k]=f[k].integerValue!==undefined?+f[k].integerValue:f[k].stringValue});if(d&&d.name)o._id=d.name.split('/').pop();return o}
+function getDoc(path){return fbCall(path).then(fromDoc).catch(function(e){if(e.status===404)return null;throw e})}
+function authErr(e){var m=String(e&&e.message||'');
+  if(/EMAIL_NOT_FOUND|INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS/.test(m))return 'Неправильне ім’я або пароль · Wrong name or password';
+  if(/EMAIL_EXISTS/.test(m))return 'Таке ім’я вже зайняте. Якщо це ти, натисни «Увійти» · This name is taken';
+  if(/WEAK_PASSWORD/.test(m))return 'Пароль щонайменше 6 символів · Password: at least 6 characters';
+  if(/TOO_MANY_ATTEMPTS/.test(m))return 'Забагато спроб. Спробуй пізніше · Too many attempts';
+  if(/OPERATION_NOT_ALLOWED|ADMIN_ONLY/.test(m))return 'Реєстрацію вимкнено · Sign-up is turned off';
+  if(!e||!e.status)return 'Немає з’єднання. Потрібен інтернет · No connection';
+  return 'Не вдалося · Failed: '+m.slice(0,80)}
+/* who am I: {admin:bool, member:{name,status}|null}. Files the request as "pending" on the first visit. */
+function whoAmI(){
+  return getDoc('/admins/'+PROF.uid).catch(function(e){if(e.status===403)return null;throw e}).then(function(ad){
+    return getDoc('/members/'+PROF.uid).then(function(m){
+      if(m)return {admin:!!ad,member:m};
+      var doc={name:(PROF.name||PROF.email||'').slice(0,40),status:'pending',createdAt:Date.now()};
+      return fbCall('/members?documentId='+encodeURIComponent(PROF.uid),{method:'POST',body:JSON.stringify(toFields(doc))}).then(function(){return {admin:!!ad,member:doc}})})})}
+var SALT='SnEmiLlh949LOZ50APmgEQ==',ITER=600000,CIV='YWlWjXQr6vDzGi4b',CHECK='lsdfr554/m66LBeChUILrAzcC4UY3201ZS0PjmC87b1QRZYkm1bl';
+function b2a(s){var r=atob(s),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++)a[i]=r.charCodeAt(i);return a}
+function a2b(a){var s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s)}
+function el(id){return document.getElementById(id)}
+function msg(t){el('msg').textContent=t||''}
+function derive(pw){return crypto.subtle.importKey('raw',new TextEncoder().encode(pw),{name:'PBKDF2'},false,['deriveBits']).then(function(k){return crypto.subtle.deriveBits({name:'PBKDF2',salt:b2a(SALT),iterations:ITER,hash:'SHA-256'},k,256)}).then(function(bits){return new Uint8Array(bits)})}
+function keyWorks(raw){return crypto.subtle.importKey('raw',raw,{name:'AES-GCM'},false,['decrypt']).then(function(k){return crypto.subtle.decrypt({name:'AES-GCM',iv:b2a(CIV)},k,b2a(CHECK))}).then(function(){return true},function(){return false})}
+var LABEL={pending:['очікує','wait'],approved:['схвалено','ok'],blocked:['заблоковано','no']};
+function fmt(ms){return ms?new Intl.DateTimeFormat('uk',{timeZone:'Europe/Kyiv',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}).format(new Date(ms)):''}
+function setStatus(id,st){msg('Зачекай…');
+  fbCall('/members/'+encodeURIComponent(id)+'?updateMask.fieldPaths=status&updateMask.fieldPaths=decidedAt',{method:'PATCH',body:JSON.stringify(toFields({status:st,decidedAt:Date.now()}))}).then(function(){msg('');loadList()}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})}
+function loadList(){
+  return fbCall('/members?pageSize=300').then(function(j){
+    var ms=(j.documents||[]).map(fromDoc); var ord={pending:0,approved:1,blocked:2};
+    ms.sort(function(a,b){return (ord[a.status]-ord[b.status])||((b.createdAt||0)-(a.createdAt||0))});
+    var box=el('list'); box.textContent='';
+    if(!ms.length){var p=document.createElement('p');p.className='small';p.textContent='Поки що ніхто не зареєструвався.';box.appendChild(p)}
+    ms.forEach(function(m){
+      var d=document.createElement('div');d.className='m';
+      var n=document.createElement('div');n.className='nm';n.textContent=m.name||'(без імені)';
+      var t=document.createElement('span');var lb=LABEL[m.status]||[m.status,''];t.className='tag '+lb[1];t.textContent=lb[0];n.appendChild(t);
+      var s=document.createElement('div');s.className='small';s.textContent='Заявка: '+fmt(m.createdAt)+(m._id===PROF.uid?' · це ти':'');
+      var r=document.createElement('div');r.className='row';r.style.marginTop='8px';
+      [['approved','Схвалити',''],['blocked','Заблокувати','sec'],['pending','В очікування','sec']].forEach(function(a){if(a[0]===m.status)return;var b=document.createElement('button');b.type='button';b.className=a[2];b.textContent=a[1];b.addEventListener('click',function(){setStatus(m._id,a[0])});r.appendChild(b)});
+      d.appendChild(n);d.appendChild(s);d.appendChild(r);box.appendChild(d)})})}
+function loadKey(){return getDoc('/config/access').then(function(c){
+  if(!c||!c.key){el('keyst').textContent='Ключ ще не видано. Схвалені учасники не зможуть відкрити школу, доки ти його не видаси.';return}
+  return keyWorks(b2a(c.key)).then(function(ok){el('keyst').textContent=ok?'Ключ видано, він підходить до поточної версії школи.':'У базі лежить ключ, який не підходить до поточної версії. Видай його знову.'})})}
+function start(){
+  msg(''); if(!PROF){el('a-auth').hidden=false;el('a-main').hidden=true;return}
+  el('a-auth').hidden=true;el('a-main').hidden=false;el('panel').hidden=true;el('me').textContent=PROF.name||PROF.email;el('uid').textContent=PROF.uid;el('role').textContent='Перевіряю права…';
+  getDoc('/admins/'+PROF.uid).then(function(a){
+    if(!a){el('role').textContent='Цей профіль не є адміністратором. Права видаються лише вручну в консолі Firebase: колекція admins, документ із назвою, що дорівнює UID вище.';return}
+    el('role').textContent='Ти адміністратор.';el('panel').hidden=false;return Promise.all([loadKey(),loadList()])
+  }).catch(function(e){
+    if(e.status===403){el('role').textContent='База ще закрита правилами доступу або цей профіль не є адміністратором.';return}
+    if(e.status===400&&/TOKEN|USER_/.test(e.message)){PROF=null;profSave();return start()}
+    el('role').textContent=e.status?('Помилка: '+String(e.message||'').slice(0,100)):'Немає інтернету.'})}
+el('f-auth').addEventListener('submit',function(ev){ev.preventDefault();var n=el('nick').value,p=el('pass').value;if(!nameOk(n)||!p)return msg('Введи ім’я та пароль.');msg('Зачекай…');fbAuth('signin',n,p).then(start).catch(function(e){msg(authErr(e))})});
+el('b-out').addEventListener('click',function(){PROF=null;profSave();start()});
+el('b-reload').addEventListener('click',function(){msg('');loadList().catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
+el('f-key').addEventListener('submit',function(ev){ev.preventDefault();var pw=el('spw').value.trim();if(!pw)return;msg('Зачекай…');
+  derive(pw).then(function(raw){return keyWorks(raw).then(function(ok){if(!ok){msg('Пароль школи неправильний. Ключ не видано.');return}
+    return fbCall('/config/access',{method:'PATCH',body:JSON.stringify(toFields({key:a2b(raw),at:Date.now()}))}).then(function(){el('spw').value='';msg('');return loadKey()})})}).catch(function(e){msg('Не вдалося: '+String(e.message||'').slice(0,100))})});
+start();
+</script>
+</body>
+</html>
